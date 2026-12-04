@@ -56,7 +56,7 @@
                     <items>
                         <MenuItem mnemonicParsing="false" onAction="#showWaveformProtocolHelp" text="波形图协议"/>
                         <MenuItem mnemonicParsing="false" onAction="#goToWebsite" text="前往官网"/>
-                        <MenuItem fx:id="menuOpenFeedback" mnemonicParsing="false" onAction="#openFeedbackPage" text="打开反馈页面"/>
+                        <MenuItem fx:id="menuOpenFeedback" mnemonicParsing="false" onAction="#openFeedbackPage" text="反馈建议"/>
                         <MenuItem mnemonicParsing="false" text="投喂作者"/>
                         <MenuItem mnemonicParsing="false" onAction="#showAboutDialog" text="关于"/>
                     </items>

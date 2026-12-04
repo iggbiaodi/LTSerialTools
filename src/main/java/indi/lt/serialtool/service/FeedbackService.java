@@ -3,6 +3,9 @@ package indi.lt.serialtool.service;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import indi.lt.serialtool.view.BaseStage;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -25,6 +28,7 @@ import java.util.concurrent.CompletableFuture;
 
 /** 从签名配置取得公开反馈页地址；所有网络和校验工作在 JavaFX 线程之外执行。 */
 public final class FeedbackService {
+    private static final Logger LOG = LogManager.getLogger(FeedbackService.class);
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration RESPONSE_TIMEOUT = Duration.ofSeconds(10);
     private static final long MAX_VALIDITY_SECONDS = Duration.ofDays(30).toSeconds();
@@ -40,44 +44,50 @@ public final class FeedbackService {
 
     public static CompletableFuture<URI> getFeedbackPage() {
         return CompletableFuture.supplyAsync(() -> {
+            LOG.debug("开始获取反馈页面，读取本地反馈配置");
             Config config = loadConfig();
             byte[] random = new byte[24];
             RANDOM.nextBytes(random);
             String nonce = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
-            URI endpoint = URI.create(config.apiBaseUrl().toString() + "/api/v1/feedback/config");
+            String apiBase = config.apiBaseUrl().toString().replaceAll("/+$", "");
+            URI endpoint = URI.create(apiBase + "/api/v1/feedback/config");
             String body = "{\"nonce\":\"" + nonce + "\"}";
             HttpRequest request = HttpRequest.newBuilder(endpoint)
                     .header("Content-Type", "application/json")
                     .timeout(RESPONSE_TIMEOUT)
                     .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
                     .build();
+            LOG.debug("请求反馈配置接口：method=POST, endpoint={}", endpoint);
             return new RequestContext(config, nonce, request);
         }).thenCompose(context -> HTTP_CLIENT.sendAsync(context.request(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
-                .thenApply(response -> verifyResponse(context, response)));
+                .thenApply(response -> verifyResponse(context, response)))
+                .whenComplete((page, failure) -> {
+                    if (failure != null) {
+                        LOG.debug("获取反馈页面失败", failure);
+                    } else {
+                        LOG.debug("反馈页面链接已生成：{}", page);
+                    }
+                });
     }
 
     private static Config loadConfig() {
         Properties properties = new Properties();
         try (var stream = FeedbackService.class.getResourceAsStream("/feedback.properties")) {
             if (stream == null) {
+                LOG.debug("未找到本地反馈配置文件 /feedback.properties");
                 throw new FeedbackException("反馈功能未配置");
             }
             properties.load(new InputStreamReader(stream, StandardCharsets.UTF_8));
         } catch (IOException ex) {
+            LOG.debug("读取本地反馈配置文件失败", ex);
             throw new FeedbackException("读取反馈配置失败");
         }
         String apiBase = required(properties, "feedback.apiBaseUrl");
-        String appId = required(properties, "feedback.appId");
-        String keyId = required(properties, "feedback.keyId");
+        String appId = properties.getProperty("feedback.appId", "").trim();
         String keyBase64 = required(properties, "feedback.publicKeySpkiBase64");
-        String allowedUrl = required(properties, "feedback.allowedFeedbackUrl");
         try {
-            URI apiBaseUrl = checkedHttpsUri(apiBase);
-            if (!isRootPath(apiBaseUrl)) {
-                throw new IllegalArgumentException();
-            }
-            URI allowedFeedbackUrl = checkedHttpsUri(allowedUrl);
-            if (!isRootPath(allowedFeedbackUrl)) {
+            URI apiBaseUrl = checkedWebUri(apiBase);
+            if (apiBaseUrl.getRawQuery() != null || apiBaseUrl.getRawFragment() != null) {
                 throw new IllegalArgumentException();
             }
             PublicKey publicKey = KeyFactory.getInstance("Ed25519").generatePublic(
@@ -85,9 +95,11 @@ public final class FeedbackService {
             if (!"EdDSA".equals(publicKey.getAlgorithm()) && !"Ed25519".equals(publicKey.getAlgorithm())) {
                 throw new IllegalArgumentException();
             }
-            return new Config(URI.create(apiBaseUrl.getScheme() + "://" + apiBaseUrl.getRawAuthority()),
-                    appId, keyId, publicKey, allowedFeedbackUrl);
+            LOG.debug("反馈配置加载成功：apiBaseUrl={}, appId={}, 公钥算法={}",
+                    apiBaseUrl, appId, publicKey.getAlgorithm());
+            return new Config(apiBaseUrl, appId, publicKey);
         } catch (Exception ex) {
+            LOG.debug("反馈配置解析或公钥加载失败", ex);
             throw new FeedbackException("反馈配置无效");
         }
     }
@@ -95,53 +107,57 @@ public final class FeedbackService {
     private static String required(Properties properties, String key) {
         String value = properties.getProperty(key, "").trim();
         if (value.isEmpty()) {
+            LOG.debug("反馈配置缺少必填项：{}", key);
             throw new FeedbackException("反馈功能未配置");
         }
         return value;
     }
 
-    private static URI checkedHttpsUri(String text) {
+    private static URI checkedWebUri(String text) {
         URI uri = URI.create(text);
-        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
-                || uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null
-                || uri.getHost().endsWith(".") || uri.getPort() < -1) {
+        if ((!"https".equalsIgnoreCase(uri.getScheme()) && !"http".equalsIgnoreCase(uri.getScheme()))
+                || uri.getHost() == null || uri.getRawUserInfo() != null || uri.getPort() < -1) {
             throw new IllegalArgumentException();
         }
         return uri;
     }
 
     private static URI verifyResponse(RequestContext context, HttpResponse<String> response) {
+        LOG.debug("收到反馈配置响应：endpoint={}, status={}", context.request().uri(), response.statusCode());
         if (response.statusCode() == 404) {
+            LOG.debug("反馈配置接口返回 404，反馈功能暂未启用");
             throw new FeedbackException("反馈功能暂未启用");
         }
         if (response.statusCode() != 200) {
+            LOG.debug("反馈配置接口返回非成功状态，停止认证：status={}", response.statusCode());
             throw new FeedbackException("反馈服务暂不可用");
         }
+        String stage = "解析响应字段";
         try {
             JsonObject root = JsonParser.parseString(response.body()).getAsJsonObject();
             JsonObject payload = root.getAsJsonObject("payload");
             Config config = context.config();
-            if (!config.keyId().equals(string(root, "keyId"))) {
-                throw new IllegalArgumentException();
-            }
             long version = integer(payload, "version");
             long issuedAt = integer(payload, "issuedAt");
             long expiresAt = integer(payload, "expiresAt");
             String feedbackUrl = string(payload, "feedbackUrl");
             String nonce = string(payload, "nonce");
             long now = Instant.now().getEpochSecond();
+            stage = "校验协议版本、随机数和有效期";
+            LOG.debug("校验反馈响应：version={}, nonceMatched={}, issuedAt={}, expiresAt={}, now={}",
+                    version, context.nonce().equals(nonce), issuedAt, expiresAt, now);
             if (version != 1 || !context.nonce().equals(nonce) || issuedAt <= 0
                     || issuedAt > now + MAX_CLOCK_SKEW_SECONDS || expiresAt <= issuedAt
                     || expiresAt - issuedAt > MAX_VALIDITY_SECONDS || now >= expiresAt) {
                 throw new IllegalArgumentException();
             }
-            URI signedUrl = checkedHttpsUri(feedbackUrl);
-            if (!isRootPath(signedUrl) || !sameAllowedUrl(signedUrl, config.allowedFeedbackUrl())) {
-                throw new IllegalArgumentException();
-            }
+            LOG.debug("反馈响应协议版本、随机数和有效期校验通过");
+            stage = "校验反馈地址格式";
+            URI signedUrl = checkedWebUri(feedbackUrl);
             String canonical = "{\"expiresAt\":" + expiresAt + ",\"feedbackUrl\":" + jsonString(feedbackUrl)
                     + ",\"issuedAt\":" + issuedAt + ",\"nonce\":" + jsonString(nonce)
                     + ",\"version\":" + version + "}";
+            stage = "解析签名编码";
             String signatureText = string(root, "signature");
             if (!signatureText.matches("[A-Za-z0-9_-]+")) {
                 throw new IllegalArgumentException();
@@ -150,23 +166,43 @@ public final class FeedbackService {
             if (signatureBytes.length != 64 || !Base64.getUrlEncoder().withoutPadding().encodeToString(signatureBytes).equals(signatureText)) {
                 throw new IllegalArgumentException();
             }
+            stage = "使用本地公钥验证服务端签名";
+            LOG.debug("开始使用本地 Ed25519 公钥验证服务端签名");
             Signature verifier = Signature.getInstance("Ed25519");
             verifier.initVerify(config.publicKey());
             verifier.update(canonical.getBytes(StandardCharsets.UTF_8));
             if (!verifier.verify(signatureBytes)) {
                 throw new IllegalArgumentException();
             }
-            return URI.create(signedUrl.getScheme() + "://" + signedUrl.getRawAuthority() + "/feedback"
-                    + "?app_id=" + URLEncoder.encode(config.appId(), StandardCharsets.UTF_8));
+            LOG.debug("服务端签名验证通过");
+            stage = "生成反馈页面链接";
+            return feedbackPage(signedUrl, config.appId());
         } catch (Exception ex) {
+            LOG.debug("反馈响应处理失败，阶段：{}", stage, ex);
             throw new FeedbackException("反馈地址校验失败");
         }
     }
 
-    private static boolean sameAllowedUrl(URI signed, URI allowed) {
-        return signed.getScheme().equalsIgnoreCase(allowed.getScheme())
-                && signed.getHost().equalsIgnoreCase(allowed.getHost())
-                && signed.getPort() == allowed.getPort();
+    private static URI feedbackPage(URI signedUrl, String appId) {
+        String path = isRootPath(signedUrl) ? "/feedback" : signedUrl.getRawPath();
+        String query = signedUrl.getRawQuery();
+        boolean hasAppId = query != null && java.util.Arrays.stream(query.split("&"))
+                .anyMatch(part -> "app_id".equals(java.net.URLDecoder.decode(
+                        part.split("=", 2)[0], StandardCharsets.UTF_8)));
+        if (!appId.isEmpty() && !hasAppId) {
+            query = (query == null || query.isEmpty() ? "" : query + "&")
+                    + "app_id=" + URLEncoder.encode(appId, StandardCharsets.UTF_8);
+        }
+        // 使用客户端当前版本，替换服务端地址中可能存在的旧版本参数。
+        String existingQuery = query == null ? "" : java.util.Arrays.stream(query.split("&"))
+                .filter(part -> !"app_version".equals(java.net.URLDecoder.decode(
+                        part.split("=", 2)[0], StandardCharsets.UTF_8)))
+                .collect(java.util.stream.Collectors.joining("&"));
+        query = (existingQuery.isEmpty() ? "" : existingQuery + "&")
+                + "app_version=" + URLEncoder.encode(BaseStage.APP_VERSION, StandardCharsets.UTF_8);
+        return URI.create(signedUrl.getScheme() + "://" + signedUrl.getRawAuthority() + path
+                + (query == null ? "" : "?" + query)
+                + (signedUrl.getRawFragment() == null ? "" : "#" + signedUrl.getRawFragment()));
     }
 
     private static boolean isRootPath(URI uri) {
@@ -223,7 +259,7 @@ public final class FeedbackService {
         return cause instanceof FeedbackException ? cause.getMessage() : "连接反馈服务失败，请稍后重试";
     }
 
-    private record Config(URI apiBaseUrl, String appId, String keyId, PublicKey publicKey, URI allowedFeedbackUrl) {
+    private record Config(URI apiBaseUrl, String appId, PublicKey publicKey) {
     }
 
     private record RequestContext(Config config, String nonce, HttpRequest request) {
