@@ -8,6 +8,7 @@ import indi.lt.serialtool.data.ZipDataProvider;
 import indi.lt.serialtool.global.ConfigManager;
 import indi.lt.serialtool.global.FontSettingsManager;
 import indi.lt.serialtool.service.AutoSaveService;
+import indi.lt.serialtool.service.FeedbackService;
 import indi.lt.serialtool.utils.ZipUtil;
 import indi.lt.serialtool.utils.UIUtil;
 import indi.lt.serialtool.view.AboutDialog;
@@ -17,6 +18,7 @@ import indi.lt.serialtool.view.SerialReceivePane;
 import indi.lt.serialtool.view.SerialSendPane;
 import indi.lt.serialtool.view.WaveformPane;
 import javafx.application.Platform;
+import javafx.application.HostServices;
 import javafx.collections.ObservableList;
 import javafx.event.ActionEvent;
 import javafx.fxml.FXML;
@@ -89,6 +91,9 @@ public class MainController implements Initializable {
 
     public MenuButton mbTools;
     public MenuButton mbHelp;
+    @FXML
+    private MenuItem menuOpenFeedback;
+    private HostServices hostServices;
     public Button mbNewTab;
 
     @FXML
@@ -123,6 +128,10 @@ public class MainController implements Initializable {
 
     public TabPane getMenuBar() {
         return tabRootPane;
+    }
+
+    public void setHostServices(HostServices hostServices) {
+        this.hostServices = hostServices;
     }
 
     @Override
@@ -834,6 +843,41 @@ public class MainController implements Initializable {
         } catch (Exception ex) {
             LOG.error(ex);
         }
+    }
+
+    @FXML
+    public void openFeedbackPage(ActionEvent actionEvent) {
+        if (menuOpenFeedback.isDisable()) {
+            return;
+        }
+        menuOpenFeedback.setDisable(true);
+        FeedbackService.getFeedbackPage().whenComplete((page, failure) -> Platform.runLater(() -> {
+            try {
+                if (failure != null) {
+                    showFeedbackError(FeedbackService.userMessage(failure));
+                } else if (hostServices == null) {
+                    showFeedbackError("无法打开系统浏览器");
+                } else {
+                    hostServices.showDocument(page.toString());
+                }
+            } catch (Exception ex) {
+                showFeedbackError("无法打开系统浏览器");
+            } finally {
+                menuOpenFeedback.setDisable(false);
+            }
+        }));
+    }
+
+    private void showFeedbackError(String message) {
+        Alert alert = new Alert(Alert.AlertType.ERROR);
+        alert.setTitle("打开反馈页面失败");
+        alert.setHeaderText(null);
+        alert.setContentText(message);
+        if (rootPane.getScene() != null && rootPane.getScene().getWindow() != null) {
+            alert.initOwner(rootPane.getScene().getWindow());
+        }
+        FontSettingsManager.configureDialog(alert);
+        alert.showAndWait();
     }
 
     @FXML

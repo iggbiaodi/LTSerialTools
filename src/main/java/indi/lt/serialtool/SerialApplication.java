@@ -48,6 +48,7 @@ public class SerialApplication extends AutoReleaseApplication {
             Parent root = fxmlLoader.load();
             // 再拿 Controller
             controller = fxmlLoader.getController();
+            controller.setHostServices(getHostServices());
 
             MainStage appStage = new MainStage();
             appStage.setTitle("LTSerialTool");
