@@ -94,6 +94,7 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
 
     private var serialReadService: SerialReadService? = null
     private var highlighter: InlineCssRegexHighlighter? = null
+    private var filterHighlighter: InlineCssRegexHighlighter? = null
     private var keyLastSerial: String? = null
     private var serialPortSettings: SerialPortSettings = SerialPortSettings.createDefault()
     private var autoSaveService: AutoSaveService? = null
@@ -118,6 +119,7 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
 
     override fun initialize(url: URL?, resourceBundle: ResourceBundle?) {
         highlighter = InlineCssRegexHighlighter(textAreaOrigin)
+        filterHighlighter = InlineCssRegexHighlighter(textAreaFilter)
         textAreaOrigin.maxLines = 0
         textAreaFilter.maxLines = 0
         initBautRateList()
@@ -166,6 +168,7 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
         cbHighlightKeyword.isSelected = ConfigManager.get(formKey("highlightKeyword"), Boolean::class.java, false)
         tfKeyWord.text = ConfigManager.get(formKey("keyword"), "")
         highlighter?.setPatternText(tfKeyWord.text ?: "")
+        filterHighlighter?.setPatternText(tfKeyWord.text ?: "")
         requestFilterRebuild()
     }
 
@@ -180,10 +183,14 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
         }
         cbHighlightKeyword.selectedProperty().addListener { _, _, newVal ->
             ConfigManager.put(formKey("highlightKeyword"), newVal.toString())
+            filterHighlighter?.invalidateFullHighlight()
+            requestFilterRebuild()
         }
         tfKeyWord.textProperty().addListener { _, _, newVal ->
             ConfigManager.put(formKey("keyword"), newVal ?: "")
             highlighter?.setPatternText(newVal ?: "")
+            filterHighlighter?.setPatternText(newVal ?: "")
+            filterHighlighter?.invalidateFullHighlight()
             requestFilterRebuild()
         }
     }
@@ -300,6 +307,8 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
         textAreaOrigin.setText("")
         textAreaFilter.setText("")
         highlighter?.resetTracking()
+        filterHighlighter?.invalidateFullHighlight()
+        filterHighlighter?.resetTracking()
         serialReadService?.resetRecvBytesCount()
         recvBytesBase = 0L
         lbRecvBytes.text = formatBytes(0L)
@@ -404,6 +413,8 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
         statusIndicator?.setNormal()
         highlighter?.setPatternText(tfKeyWord.text ?: "")
         highlighter?.resetTracking()
+        filterHighlighter?.setPatternText(tfKeyWord.text ?: "")
+        filterHighlighter?.resetTracking()
 
         serialReadService = SerialReadService(
             cbSerialList.selectedPort,
@@ -539,6 +550,7 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
             val filterLines = filterBuffer.snapshot()
             setFilterVisibleLines(filterLines)
             textAreaFilter.setLogLines(filterLines, shouldShowTimestamp(), shouldShowDataType())
+            refreshFilterKeywordHighlight()
             highlighter?.resetTracking()
             if (textAreaOrigin.isAutoScroll) {
                 textAreaOrigin.restoreAutoScrollToEnd()
@@ -689,13 +701,17 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
         val originViewRemovals = originRemovedLines.filter { it.sourceOrdinal < originBatchStart }
         val originFirstRetained = originBuffer.firstLine()?.sourceOrdinal ?: Long.MAX_VALUE
         val originViewBatch = originBatch.dropWhile { it.sourceOrdinal < originFirstRetained }
-        applyAppend(textAreaOrigin, originViewBatch, originViewRemovals, cbHighlightKeyword.isSelected)
+        applyAppend(
+            textAreaOrigin, originViewBatch, originViewRemovals,
+            if (cbHighlightKeyword.isSelected) highlighter else null
+        )
         restoreSourceHighlight()
 
         if (!filterActive) {
             if (filterBuffer.size() > 0 || textAreaFilter.text?.isNotEmpty() == true) {
                 val wasAutoScroll = textAreaFilter.isAutoScroll
                 filterBuffer.clear()
+                filterHighlighter?.invalidateFullHighlight()
                 textAreaFilter.setText("")
                 textAreaFilter.setAutoScroll(wasAutoScroll)
             }
@@ -707,7 +723,10 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
             val filterViewRemovals = filterRemovedLines.filter { it.sourceOrdinal < filterBatchStart }
             val filterFirstRetained = filterBuffer.firstLine()?.sourceOrdinal ?: Long.MAX_VALUE
             val filterViewBatch = filterBatch.dropWhile { it.sourceOrdinal < filterFirstRetained }
-            applyAppend(textAreaFilter, filterViewBatch, filterViewRemovals, false)
+            applyAppend(
+                textAreaFilter, filterViewBatch, filterViewRemovals,
+                if (cbHighlightKeyword.isSelected) filterHighlighter else null
+            )
             appendFilterVisibleLines(filterViewBatch, filterViewRemovals.size)
         }
     }
@@ -716,25 +735,39 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
         area: MyStyleClassedTextArea,
         batch: List<BufferedDisplayLine>,
         removedLines: List<BufferedDisplayLine>,
-        applyHighlight: Boolean
+        areaHighlighter: InlineCssRegexHighlighter?
     ) {
         val removedChars = removedLines.sumOf { it.getRenderedCharLength(shouldShowTimestamp(), shouldShowDataType()) }
         if (removedChars > 0) {
+            if (area === textAreaFilter) {
+                areaHighlighter?.invalidateFullHighlight()
+            }
             val currentLength = area.area.length
             area.replaceText(0, removedChars.coerceAtMost(currentLength), "")
         }
         if (batch.isEmpty()) {
+            if (removedChars > 0 && area === textAreaFilter) {
+                areaHighlighter?.highlightAllAsync()
+            }
             return
         }
 
         val start = area.area.length
         area.appendLogLines(batch, shouldShowTimestamp(), shouldShowDataType())
         val end = area.area.length
-        if (applyHighlight) {
-            highlighter?.highlightNewAppend(start, end)
+        areaHighlighter?.highlightNewAppend(start, end)
+        if (removedChars > 0 && area === textAreaFilter) {
+            areaHighlighter?.highlightAllAsync()
         }
         if (area.isAutoScroll) {
             area.restoreAutoScrollToEnd()
+        }
+    }
+
+    private fun refreshFilterKeywordHighlight() {
+        filterHighlighter?.invalidateFullHighlight()
+        if (cbHighlightKeyword.isSelected) {
+            filterHighlighter?.highlightAllAsync()
         }
     }
 
@@ -747,6 +780,7 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
                 filterRebuildDirty.set(false)
                 filterBuffer.clear()
                 setFilterVisibleLines(emptyList())
+                filterHighlighter?.invalidateFullHighlight()
                 val wasAutoScroll = textAreaFilter.isAutoScroll
                 textAreaFilter.setText("")
                 textAreaFilter.setAutoScroll(wasAutoScroll)
@@ -779,6 +813,7 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
                         val visibleLines = filterBuffer.snapshot()
                         setFilterVisibleLines(visibleLines)
                         textAreaFilter.setLogLines(visibleLines, shouldShowTimestamp(), shouldShowDataType())
+                        refreshFilterKeywordHighlight()
                         if (textAreaFilter.isAutoScroll) {
                             textAreaFilter.restoreAutoScrollToEnd()
                         }
@@ -819,6 +854,7 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
                 textAreaOrigin.restoreAutoScrollToEnd()
             }
             textAreaFilter.setLogLines(filterBuffer.snapshot(), shouldShowTimestamp(), shouldShowDataType())
+            refreshFilterKeywordHighlight()
             if (textAreaFilter.isAutoScroll) {
                 textAreaFilter.restoreAutoScrollToEnd()
             }
