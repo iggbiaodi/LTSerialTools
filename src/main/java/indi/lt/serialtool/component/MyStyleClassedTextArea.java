@@ -23,8 +23,10 @@ import org.apache.logging.log4j.Logger;
 import org.fxmisc.flowless.VirtualizedScrollPane;
 import org.fxmisc.richtext.LineNumberFactory;
 import org.fxmisc.richtext.StyleClassedTextArea;
+import org.fxmisc.richtext.model.TwoDimensional;
 import org.reactfx.collection.LiveList;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
@@ -36,6 +38,7 @@ public class MyStyleClassedTextArea extends StackPane {
     public static final Logger LOGGER = LogManager.getLogger(MyStyleClassedTextArea.class.getName());
     private static final String FONT_STYLE_KEY = "app.font.promptAreaStyle";
     private static final String LOG_META_STYLE_CLASS = "log-meta-text";
+    private static final String JUMP_TARGET_STYLE_CLASS = "jump-target";
     private static final double EPS = 1e-3;
     private static final Pattern PLAIN_META_PATTERN = Pattern.compile("(?m)^(\\[[^]\\r\\n]+]\\s*)+");
 
@@ -46,6 +49,7 @@ public class MyStyleClassedTextArea extends StackPane {
 
     private ScrollBar verticalBar;
     private int maxLines = 500;
+    private int jumpHighlightParagraph = -1;
     private int lastLineNoDigits = 1;
     private int nextLineNoThreshold = 10;
     private static final double DIGIT_CHAR_WIDTH = 10.0;
@@ -186,6 +190,7 @@ public class MyStyleClassedTextArea extends StackPane {
     }
 
     public void setText(String value) {
+        clearJumpHighlight();
         area.replaceText(value == null ? "" : value);
         applyMetaStyleToPlainText(0, area.getText());
         if (verticalBar != null) {
@@ -194,6 +199,7 @@ public class MyStyleClassedTextArea extends StackPane {
     }
 
     public void setLogLines(List<BufferedDisplayLine> lines, boolean showTimestamp, boolean showDataType) {
+        clearJumpHighlight();
         area.clear();
         appendLogLines(lines, showTimestamp, showDataType);
     }
@@ -283,6 +289,9 @@ public class MyStyleClassedTextArea extends StackPane {
     }
 
     public void replaceText(int start, int end, String text) {
+        if (start == 0 && end > 0 && jumpHighlightParagraph >= 0) {
+            clearJumpHighlight();
+        }
         area.replaceText(start, end, text);
     }
 
@@ -296,6 +305,56 @@ public class MyStyleClassedTextArea extends StackPane {
 
     public int getAbsolutePosition(int paragraphIndex, int columnPosition) {
         return area.getAbsolutePosition(paragraphIndex, columnPosition);
+    }
+
+    public int getParagraphIndexAt(double x, double y) {
+        int offset = area.hit(x, y).getInsertionIndex();
+        return area.offsetToPosition(offset, TwoDimensional.Bias.Forward).getMajor();
+    }
+
+    public void selectAndShowParagraph(int paragraphIndex) {
+        if (paragraphIndex < 0 || paragraphIndex >= area.getParagraphs().size()) {
+            return;
+        }
+        int start = area.getAbsolutePosition(paragraphIndex, 0);
+        int end = start + area.getParagraphs().get(paragraphIndex).length();
+        area.requestFocus();
+        highlightParagraph(paragraphIndex);
+        area.selectRange(start, end);
+        area.showParagraphAtCenter(paragraphIndex);
+    }
+
+    public void highlightParagraph(int paragraphIndex) {
+        if (paragraphIndex < 0 || paragraphIndex >= area.getParagraphs().size()) {
+            clearJumpHighlight();
+            return;
+        }
+        if (jumpHighlightParagraph != paragraphIndex) {
+            clearJumpHighlight();
+        }
+        updateParagraphHighlight(paragraphIndex, true);
+        jumpHighlightParagraph = paragraphIndex;
+    }
+
+    public void clearJumpHighlight() {
+        if (jumpHighlightParagraph >= 0 && jumpHighlightParagraph < area.getParagraphs().size()) {
+            updateParagraphHighlight(jumpHighlightParagraph, false);
+        }
+        jumpHighlightParagraph = -1;
+    }
+
+    private void updateParagraphHighlight(int paragraphIndex, boolean highlight) {
+        Collection<String> current = area.getParagraphs().get(paragraphIndex).getParagraphStyle();
+        if (current.contains(JUMP_TARGET_STYLE_CLASS) == highlight) {
+            return;
+        }
+        List<String> styles = new ArrayList<>(current);
+        if (highlight) {
+            styles.add(JUMP_TARGET_STYLE_CLASS);
+        } else {
+            styles.remove(JUMP_TARGET_STYLE_CLASS);
+        }
+        area.setParagraphStyle(paragraphIndex, styles);
     }
 
     public LiveList<?> getParagraphs() {
@@ -313,7 +372,11 @@ public class MyStyleClassedTextArea extends StackPane {
 
     public void restoreAutoScrollToEnd() {
         setAutoScroll(true);
-        Platform.runLater(this::moveToEnd);
+        Platform.runLater(() -> {
+            if (autoScroll.get()) {
+                moveToEnd();
+            }
+        });
     }
 
     public boolean isAutoScroll() {

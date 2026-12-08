@@ -1,6 +1,7 @@
 .root {
     -fx-font-size: 12px;
     -app-log-highlight-color: rgba(255, 241, 118, 0.45);
+    -app-log-jump-highlight-color: rgba(100, 181, 246, 0.30);
 }
 
 .sys-btn-box .button {
@@ -139,6 +140,10 @@
 
 .log-meta-text {
     -fx-fill: -color-fg-subtle !important;
+}
+
+.styled-text-area .paragraph-box .paragraph-text.jump-target {
+    -fx-background-color: -app-log-jump-highlight-color;
 }
 
 .keyword-highlight {
