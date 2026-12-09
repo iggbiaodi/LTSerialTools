@@ -11,6 +11,10 @@ import javafx.beans.property.SimpleStringProperty;
 import javafx.beans.property.StringProperty;
 import javafx.scene.paint.Color;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -25,6 +29,7 @@ public class InlineCssRegexHighlighter {
     private final DoubleProperty alpha = new SimpleDoubleProperty(0.45);
 
     private int lastLength = 0;
+    private final AtomicLong fullHighlightVersion = new AtomicLong();
 
     public InlineCssRegexHighlighter(MyStyleClassedTextArea area) {
         this.area = area;
@@ -66,6 +71,50 @@ public class InlineCssRegexHighlighter {
                     HIGHLIGHT_STYLE_CLASS
             );
         }
+    }
+
+    public void invalidateFullHighlight() {
+        fullHighlightVersion.incrementAndGet();
+    }
+
+    public void highlightAllAsync() {
+        if (!Platform.isFxApplicationThread()) {
+            Platform.runLater(this::highlightAllAsync);
+            return;
+        }
+        long version = fullHighlightVersion.incrementAndGet();
+        String snapshot = area.getText();
+        Pattern pattern = compilePattern();
+        if (snapshot == null || snapshot.isEmpty() || pattern == null) {
+            return;
+        }
+        scanFullHighlightBatch(version, pattern.matcher(snapshot));
+    }
+
+    private void scanFullHighlightBatch(long version, Matcher matcher) {
+        CompletableFuture.runAsync(() -> {
+            List<int[]> ranges = new ArrayList<>(200);
+            while (ranges.size() < 200 && matcher.find()) {
+                if (version != fullHighlightVersion.get()) {
+                    return;
+                }
+                if (matcher.start() != matcher.end()) {
+                    ranges.add(new int[]{matcher.start(), matcher.end()});
+                }
+            }
+            boolean hasMore = ranges.size() == 200;
+            Platform.runLater(() -> {
+                if (version != fullHighlightVersion.get()) {
+                    return;
+                }
+                for (int[] range : ranges) {
+                    area.getArea().setStyleClass(range[0], range[1], HIGHLIGHT_STYLE_CLASS);
+                }
+                if (hasMore) {
+                    scanFullHighlightBatch(version, matcher);
+                }
+            });
+        });
     }
 
     public void resetTracking() {

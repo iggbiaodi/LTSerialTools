@@ -23,13 +23,23 @@ public class BoundedDisplayBuffer {
 
     public static final class AppendResult {
         private final List<BufferedDisplayLine> removedLines;
+        private final BufferedDisplayLine appendedLine;
 
         public AppendResult(List<BufferedDisplayLine> removedLines) {
+            this(removedLines, null);
+        }
+
+        public AppendResult(List<BufferedDisplayLine> removedLines, BufferedDisplayLine appendedLine) {
             this.removedLines = removedLines == null ? List.of() : List.copyOf(removedLines);
+            this.appendedLine = appendedLine;
         }
 
         public List<BufferedDisplayLine> getRemovedLines() {
             return removedLines;
+        }
+
+        public BufferedDisplayLine getAppendedLine() {
+            return appendedLine;
         }
     }
 
@@ -39,7 +49,7 @@ public class BoundedDisplayBuffer {
 
     public synchronized AppendResult append(BufferedDisplayLine line) {
         if (line == null) {
-            return new AppendResult(List.of());
+            return new AppendResult(List.of(), null);
         }
 
         BufferedDisplayLine normalized = normalizeLine(line);
@@ -54,7 +64,7 @@ public class BoundedDisplayBuffer {
         lines.addLast(normalized);
         currentBytes += normalized.getByteSize();
         updateOverflowState();
-        return new AppendResult(removedLines);
+        return new AppendResult(removedLines, normalized);
     }
 
     public synchronized void replaceAll(List<BufferedDisplayLine> newLines) {
@@ -69,6 +79,14 @@ public class BoundedDisplayBuffer {
 
     public synchronized List<BufferedDisplayLine> snapshot() {
         return new ArrayList<>(lines);
+    }
+
+    public synchronized BufferedDisplayLine firstLine() {
+        return lines.peekFirst();
+    }
+
+    public synchronized int size() {
+        return lines.size();
     }
 
     public synchronized void clear() {

@@ -22,8 +22,9 @@ public final class BufferedDisplayLine {
     private final String messageText;
     private final String searchableText;
     private final int byteSize;
+    private final long sourceOrdinal;
 
-    private BufferedDisplayLine(long receivedAtMillis, String timestampText, DataType dataType, MessageDirection messageDirection, String messageText) {
+    private BufferedDisplayLine(long receivedAtMillis, String timestampText, DataType dataType, MessageDirection messageDirection, String messageText, long sourceOrdinal) {
         this.receivedAtMillis = receivedAtMillis;
         this.timestampText = timestampText == null ? "" : timestampText;
         this.dataType = dataType == null ? DataType.TXT : dataType;
@@ -32,10 +33,11 @@ public final class BufferedDisplayLine {
         this.searchableText = this.timestampText + " " + this.dataType.name() + " " + this.messageText;
         this.byteSize = (this.timestampText + this.dataType.name() + this.messageText + '\n')
                 .getBytes(StandardCharsets.UTF_8).length;
+        this.sourceOrdinal = sourceOrdinal;
     }
 
     public static BufferedDisplayLine of(long receivedAtMillis, String timestampText, DataType dataType, MessageDirection messageDirection, String messageText) {
-        return new BufferedDisplayLine(receivedAtMillis, timestampText, dataType, messageDirection, messageText);
+        return new BufferedDisplayLine(receivedAtMillis, timestampText, dataType, messageDirection, messageText, -1L);
     }
 
     public long getReceivedAtMillis() {
@@ -60,6 +62,10 @@ public final class BufferedDisplayLine {
 
     public int getByteSize() {
         return byteSize;
+    }
+
+    public long getSourceOrdinal() {
+        return sourceOrdinal;
     }
 
     public int getRenderedCharLength(boolean showTimestamp, boolean showDataType) {
@@ -95,6 +101,10 @@ public final class BufferedDisplayLine {
     }
 
     public BufferedDisplayLine withMessageText(String nextMessageText) {
-        return new BufferedDisplayLine(receivedAtMillis, timestampText, dataType, messageDirection, nextMessageText);
+        return new BufferedDisplayLine(receivedAtMillis, timestampText, dataType, messageDirection, nextMessageText, sourceOrdinal);
+    }
+
+    public BufferedDisplayLine withSourceOrdinal(long nextSourceOrdinal) {
+        return new BufferedDisplayLine(receivedAtMillis, timestampText, dataType, messageDirection, messageText, nextSourceOrdinal);
     }
 }

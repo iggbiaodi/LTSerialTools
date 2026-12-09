@@ -63,21 +63,29 @@ public final class FontSettingsManager {
     }
 
     public static void applyToOpenWindows() {
+        applyToOpenWindows(getUiFontFamily(), getTextFontFamily());
+    }
+
+    public static void applyToOpenWindows(String uiFontFamily, String textFontFamily) {
         for (Window window : Window.getWindows()) {
             Scene scene = window.getScene();
             if (scene == null || scene.getRoot() == null) {
                 continue;
             }
-            applyTo(scene.getRoot());
+            applyTo(scene.getRoot(), uiFontFamily, textFontFamily);
         }
     }
 
     public static void applyTo(Parent root) {
+        applyTo(root, getUiFontFamily(), getTextFontFamily());
+    }
+
+    public static void applyTo(Parent root, String uiFontFamily, String textFontFamily) {
         if (root == null) {
             return;
         }
-        applyManagedStyle(root, buildFontStyle(getUiFontFamily()), MANAGED_ROOT_STYLE_KEY);
-        applyTextFontRecursively(root, getTextFontFamily());
+        applyManagedStyle(root, buildFontStyle(sanitizeFontFamily(uiFontFamily, DEFAULT_UI_FONT_FAMILY)), MANAGED_ROOT_STYLE_KEY);
+        applyTextFontRecursively(root, sanitizeFontFamily(textFontFamily, DEFAULT_TEXT_FONT_FAMILY));
     }
 
     public static void configureDialog(Dialog<?> dialog) {

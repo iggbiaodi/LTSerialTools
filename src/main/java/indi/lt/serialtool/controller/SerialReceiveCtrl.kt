@@ -22,6 +22,8 @@ import javafx.fxml.FXML
 import javafx.fxml.FXMLLoader
 import javafx.fxml.Initializable
 import javafx.scene.control.*
+import javafx.scene.input.MouseButton
+import javafx.scene.input.MouseEvent
 import javafx.scene.layout.BorderPane
 import javafx.scene.layout.HBox
 import javafx.stage.FileChooser
@@ -92,6 +94,7 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
 
     private var serialReadService: SerialReadService? = null
     private var highlighter: InlineCssRegexHighlighter? = null
+    private var filterHighlighter: InlineCssRegexHighlighter? = null
     private var keyLastSerial: String? = null
     private var serialPortSettings: SerialPortSettings = SerialPortSettings.createDefault()
     private var autoSaveService: AutoSaveService? = null
@@ -109,15 +112,21 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
 
     private val originBuffer = BoundedDisplayBuffer(1024L)
     private val filterBuffer = BoundedDisplayBuffer(1024L)
+    private var nextSourceOrdinal = 0L
+    private var highlightedSourceOrdinal: Long? = null
+    private val filterVisibleOrdinals = ArrayList<Long>()
+    private var filterVisibleStart = 0
 
     override fun initialize(url: URL?, resourceBundle: ResourceBundle?) {
         highlighter = InlineCssRegexHighlighter(textAreaOrigin)
+        filterHighlighter = InlineCssRegexHighlighter(textAreaFilter)
         textAreaOrigin.maxLines = 0
         textAreaFilter.maxLines = 0
         initBautRateList()
         registerSerialEvent()
         bindFormStatePersistence()
         initDisplayBuffers()
+        initFilterNavigation()
         initAutoSaveService()
         initStatusIndicator()
     }
@@ -159,6 +168,7 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
         cbHighlightKeyword.isSelected = ConfigManager.get(formKey("highlightKeyword"), Boolean::class.java, false)
         tfKeyWord.text = ConfigManager.get(formKey("keyword"), "")
         highlighter?.setPatternText(tfKeyWord.text ?: "")
+        filterHighlighter?.setPatternText(tfKeyWord.text ?: "")
         requestFilterRebuild()
     }
 
@@ -173,10 +183,14 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
         }
         cbHighlightKeyword.selectedProperty().addListener { _, _, newVal ->
             ConfigManager.put(formKey("highlightKeyword"), newVal.toString())
+            filterHighlighter?.invalidateFullHighlight()
+            requestFilterRebuild()
         }
         tfKeyWord.textProperty().addListener { _, _, newVal ->
             ConfigManager.put(formKey("keyword"), newVal ?: "")
             highlighter?.setPatternText(newVal ?: "")
+            filterHighlighter?.setPatternText(newVal ?: "")
+            filterHighlighter?.invalidateFullHighlight()
             requestFilterRebuild()
         }
     }
@@ -221,20 +235,80 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
 
     @FXML
     private fun restoreScrolling() {
+        highlightedSourceOrdinal = null
+        textAreaOrigin.clearJumpHighlight()
+        val caret = textAreaOrigin.area.caretPosition
+        textAreaOrigin.area.selectRange(caret, caret)
         textAreaOrigin.restoreAutoScrollToEnd()
         textAreaFilter.restoreAutoScrollToEnd()
     }
 
+    private fun initFilterNavigation() {
+        textAreaFilter.area.addEventHandler(MouseEvent.MOUSE_CLICKED) { event ->
+            if (event.button != MouseButton.PRIMARY || event.clickCount != 2) {
+                return@addEventHandler
+            }
+            val point = textAreaFilter.area.sceneToLocal(event.sceneX, event.sceneY)
+            val filterRow = textAreaFilter.getParagraphIndexAt(point.x, point.y)
+            val visibleIndex = filterVisibleStart + filterRow
+            if (filterRow < 0 || visibleIndex >= filterVisibleOrdinals.size) {
+                return@addEventHandler
+            }
+            val sourceOrdinal = filterVisibleOrdinals[visibleIndex]
+            val firstSource = originBuffer.firstLine()
+            val sourceRow = if (firstSource == null) -1L else sourceOrdinal - firstSource.sourceOrdinal
+            if (sourceRow < 0 || sourceRow >= originBuffer.size()) {
+                UIUtil.showToast("对应的源日志已从显示缓冲区移除")
+                return@addEventHandler
+            }
+            textAreaOrigin.setAutoScroll(false)
+            textAreaFilter.setAutoScroll(false)
+            highlightedSourceOrdinal = sourceOrdinal
+            textAreaOrigin.selectAndShowParagraph(sourceRow.toInt())
+        }
+    }
+
+    private fun restoreSourceHighlight() {
+        val sourceOrdinal = highlightedSourceOrdinal ?: return
+        val firstSource = originBuffer.firstLine()
+        val sourceRow = if (firstSource == null) -1L else sourceOrdinal - firstSource.sourceOrdinal
+        if (sourceRow < 0 || sourceRow >= originBuffer.size()) {
+            highlightedSourceOrdinal = null
+            textAreaOrigin.clearJumpHighlight()
+            return
+        }
+        textAreaOrigin.highlightParagraph(sourceRow.toInt())
+    }
+
+    private fun setFilterVisibleLines(lines: List<BufferedDisplayLine>) {
+        filterVisibleOrdinals.clear()
+        filterVisibleStart = 0
+        lines.forEach { filterVisibleOrdinals.add(it.sourceOrdinal) }
+    }
+
+    private fun appendFilterVisibleLines(lines: List<BufferedDisplayLine>, removedCount: Int) {
+        filterVisibleStart = (filterVisibleStart + removedCount).coerceAtMost(filterVisibleOrdinals.size)
+        lines.forEach { filterVisibleOrdinals.add(it.sourceOrdinal) }
+        if (filterVisibleStart > 1024 && filterVisibleStart >= filterVisibleOrdinals.size / 2) {
+            filterVisibleOrdinals.subList(0, filterVisibleStart).clear()
+            filterVisibleStart = 0
+        }
+    }
+
     @FXML
     private fun clearLogs() {
+        highlightedSourceOrdinal = null
         pendingDisplayLines.clear()
         filterRebuildVersion.incrementAndGet()
         filterRebuildDirty.set(false)
         originBuffer.clear()
         filterBuffer.clear()
+        setFilterVisibleLines(emptyList())
         textAreaOrigin.setText("")
         textAreaFilter.setText("")
         highlighter?.resetTracking()
+        filterHighlighter?.invalidateFullHighlight()
+        filterHighlighter?.resetTracking()
         serialReadService?.resetRecvBytesCount()
         recvBytesBase = 0L
         lbRecvBytes.text = formatBytes(0L)
@@ -339,6 +413,8 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
         statusIndicator?.setNormal()
         highlighter?.setPatternText(tfKeyWord.text ?: "")
         highlighter?.resetTracking()
+        filterHighlighter?.setPatternText(tfKeyWord.text ?: "")
+        filterHighlighter?.resetTracking()
 
         serialReadService = SerialReadService(
             cbSerialList.selectedPort,
@@ -470,7 +546,11 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
             originBuffer.setCapacity(capacityBytes)
             filterBuffer.setCapacity(capacityBytes)
             textAreaOrigin.setLogLines(originBuffer.snapshot(), shouldShowTimestamp(), shouldShowDataType())
-            textAreaFilter.setLogLines(filterBuffer.snapshot(), shouldShowTimestamp(), shouldShowDataType())
+            restoreSourceHighlight()
+            val filterLines = filterBuffer.snapshot()
+            setFilterVisibleLines(filterLines)
+            textAreaFilter.setLogLines(filterLines, shouldShowTimestamp(), shouldShowDataType())
+            refreshFilterKeywordHighlight()
             highlighter?.resetTracking()
             if (textAreaOrigin.isAutoScroll) {
                 textAreaOrigin.restoreAutoScrollToEnd()
@@ -598,8 +678,10 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
         val filterBatch = ArrayList<BufferedDisplayLine>()
 
         for (line in lines) {
-            originRemovedLines.addAll(originBuffer.append(line).removedLines)
-            originBatch.add(line)
+            val sourceLine = line.withSourceOrdinal(nextSourceOrdinal++)
+            val originResult = originBuffer.append(sourceLine)
+            originRemovedLines.addAll(originResult.removedLines)
+            originBatch.add(originResult.appendedLine)
 
             if (!filterActive) {
                 continue
@@ -608,23 +690,44 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
                 filterRebuildDirty.set(true)
                 continue
             }
-            if (line.matchesAny(keywords)) {
-                filterRemovedLines.addAll(filterBuffer.append(line).removedLines)
-                filterBatch.add(line)
+            if (sourceLine.matchesAny(keywords)) {
+                val filterResult = filterBuffer.append(sourceLine)
+                filterRemovedLines.addAll(filterResult.removedLines)
+                filterBatch.add(filterResult.appendedLine)
             }
         }
 
-        applyAppend(textAreaOrigin, originBatch, originRemovedLines, cbHighlightKeyword.isSelected)
+        val originBatchStart = originBatch.first().sourceOrdinal
+        val originViewRemovals = originRemovedLines.filter { it.sourceOrdinal < originBatchStart }
+        val originFirstRetained = originBuffer.firstLine()?.sourceOrdinal ?: Long.MAX_VALUE
+        val originViewBatch = originBatch.dropWhile { it.sourceOrdinal < originFirstRetained }
+        applyAppend(
+            textAreaOrigin, originViewBatch, originViewRemovals,
+            if (cbHighlightKeyword.isSelected) highlighter else null
+        )
+        restoreSourceHighlight()
 
         if (!filterActive) {
-            if (textAreaFilter.text?.isNotEmpty() == true) {
+            if (filterBuffer.size() > 0 || textAreaFilter.text?.isNotEmpty() == true) {
+                val wasAutoScroll = textAreaFilter.isAutoScroll
                 filterBuffer.clear()
+                filterHighlighter?.invalidateFullHighlight()
                 textAreaFilter.setText("")
+                textAreaFilter.setAutoScroll(wasAutoScroll)
             }
+            setFilterVisibleLines(emptyList())
         } else if (rebuildingFilter) {
             filterRebuildDirty.set(true)
         } else {
-            applyAppend(textAreaFilter, filterBatch, filterRemovedLines, false)
+            val filterBatchStart = filterBatch.firstOrNull()?.sourceOrdinal ?: Long.MAX_VALUE
+            val filterViewRemovals = filterRemovedLines.filter { it.sourceOrdinal < filterBatchStart }
+            val filterFirstRetained = filterBuffer.firstLine()?.sourceOrdinal ?: Long.MAX_VALUE
+            val filterViewBatch = filterBatch.dropWhile { it.sourceOrdinal < filterFirstRetained }
+            applyAppend(
+                textAreaFilter, filterViewBatch, filterViewRemovals,
+                if (cbHighlightKeyword.isSelected) filterHighlighter else null
+            )
+            appendFilterVisibleLines(filterViewBatch, filterViewRemovals.size)
         }
     }
 
@@ -632,25 +735,39 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
         area: MyStyleClassedTextArea,
         batch: List<BufferedDisplayLine>,
         removedLines: List<BufferedDisplayLine>,
-        applyHighlight: Boolean
+        areaHighlighter: InlineCssRegexHighlighter?
     ) {
         val removedChars = removedLines.sumOf { it.getRenderedCharLength(shouldShowTimestamp(), shouldShowDataType()) }
         if (removedChars > 0) {
+            if (area === textAreaFilter) {
+                areaHighlighter?.invalidateFullHighlight()
+            }
             val currentLength = area.area.length
             area.replaceText(0, removedChars.coerceAtMost(currentLength), "")
         }
         if (batch.isEmpty()) {
+            if (removedChars > 0 && area === textAreaFilter) {
+                areaHighlighter?.highlightAllAsync()
+            }
             return
         }
 
         val start = area.area.length
         area.appendLogLines(batch, shouldShowTimestamp(), shouldShowDataType())
         val end = area.area.length
-        if (applyHighlight) {
-            highlighter?.highlightNewAppend(start, end)
+        areaHighlighter?.highlightNewAppend(start, end)
+        if (removedChars > 0 && area === textAreaFilter) {
+            areaHighlighter?.highlightAllAsync()
         }
         if (area.isAutoScroll) {
             area.restoreAutoScrollToEnd()
+        }
+    }
+
+    private fun refreshFilterKeywordHighlight() {
+        filterHighlighter?.invalidateFullHighlight()
+        if (cbHighlightKeyword.isSelected) {
+            filterHighlighter?.highlightAllAsync()
         }
     }
 
@@ -662,7 +779,11 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
             if (keywords.isEmpty()) {
                 filterRebuildDirty.set(false)
                 filterBuffer.clear()
+                setFilterVisibleLines(emptyList())
+                filterHighlighter?.invalidateFullHighlight()
+                val wasAutoScroll = textAreaFilter.isAutoScroll
                 textAreaFilter.setText("")
+                textAreaFilter.setAutoScroll(wasAutoScroll)
                 return@runOnFx
             }
             startFilterRebuild(version, keywords)
@@ -689,7 +810,10 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
                     val currentKeywords = parseKeywords(tfKeyWord.text)
                     if (version == filterRebuildVersion.get() && currentKeywords == keywords) {
                         filterBuffer.replaceAll(matched)
-                        textAreaFilter.setLogLines(matched, shouldShowTimestamp(), shouldShowDataType())
+                        val visibleLines = filterBuffer.snapshot()
+                        setFilterVisibleLines(visibleLines)
+                        textAreaFilter.setLogLines(visibleLines, shouldShowTimestamp(), shouldShowDataType())
+                        refreshFilterKeywordHighlight()
                         if (textAreaFilter.isAutoScroll) {
                             textAreaFilter.restoreAutoScrollToEnd()
                         }
@@ -725,10 +849,12 @@ class SerialReceiveCtrl : Initializable, ZipDataProvider {
         runOnFx {
             flushPendingLines()
             textAreaOrigin.setLogLines(originBuffer.snapshot(), shouldShowTimestamp(), shouldShowDataType())
+            restoreSourceHighlight()
             if (textAreaOrigin.isAutoScroll) {
                 textAreaOrigin.restoreAutoScrollToEnd()
             }
             textAreaFilter.setLogLines(filterBuffer.snapshot(), shouldShowTimestamp(), shouldShowDataType())
+            refreshFilterKeywordHighlight()
             if (textAreaFilter.isAutoScroll) {
                 textAreaFilter.restoreAutoScrollToEnd()
             }
