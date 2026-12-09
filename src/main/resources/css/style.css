@@ -4,6 +4,30 @@
     -app-log-jump-highlight-color: rgba(100, 181, 246, 0.30);
 }
 
+.background-image-host.background-image-active {
+    -fx-background-color: -color-bg-default;
+}
+
+.background-image-active .tab-pane,
+.background-image-active .tab-content-area,
+.background-image-active .split-pane,
+.background-image-active .tool-bar,
+.background-image-active .virtualized-scroll-pane,
+.background-image-active .styled-text-area {
+    -fx-background-color: transparent;
+}
+
+.background-image-active .tab-pane > .tab-header-area,
+.background-image-active .tab-pane > .tab-header-area > .tab-header-background,
+.background-image-active .background-image-title-bar {
+    -fx-background-color: transparent;
+}
+
+.background-image-active .tab-pane > .tab-header-area > .headers-region > .tab:top:selected,
+.background-image-active .tab-pane > .tab-header-area > .headers-region > .tab:bottom:selected {
+    -fx-background-color: -color-tab-border-selected, -color-tab-bg-selected;
+}
+
 .sys-btn-box .button {
     -fx-border-width: 0;
 }

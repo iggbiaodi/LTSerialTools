@@ -3,10 +3,11 @@ package indi.lt.serialtool;
 import github.nonoas.jfx.flat.ui.AppState;
 import github.nonoas.jfx.flat.ui.AutoReleaseApplication;
 import github.nonoas.jfx.flat.ui.stage.ExceptionAlert;
-import github.nonoas.jfx.flat.ui.theme.PrimerLight;
 import indi.lt.serialtool.component.CommandTableView;
+import indi.lt.serialtool.component.ThemeComboBox;
 import indi.lt.serialtool.controller.MainController;
 import indi.lt.serialtool.data.CommandRepository;
+import indi.lt.serialtool.global.BackgroundImageManager;
 import indi.lt.serialtool.global.ConfigManager;
 import indi.lt.serialtool.global.FontSettingsManager;
 import indi.lt.serialtool.view.MainStage;
@@ -40,7 +41,7 @@ public class SerialApplication extends AutoReleaseApplication {
     @Override
     public void start(Stage stage) {
         try {
-            setUserAgentStylesheet(new PrimerLight().getUserAgentStylesheet());
+            setUserAgentStylesheet(ThemeComboBox.resolveSavedTheme().getUserAgentStylesheet());
 
             // 注意资源路径，通常加前导斜杠更稳
             FXMLLoader fxmlLoader = new FXMLLoader(SerialApplication.class.getResource("/fxml/main-view.fxml"));
@@ -54,7 +55,11 @@ public class SerialApplication extends AutoReleaseApplication {
             appStage.setTitle("LTSerialTool");
 
             StackPane rootPane = new StackPane(root);
+            BackgroundImageManager backgroundImageManager = new BackgroundImageManager(rootPane);
+            controller.setBackgroundImageManager(backgroundImageManager);
+            backgroundImageManager.loadSaved();
             HeaderBar headerBar = appStage.getHeaderBar();
+            headerBar.getStyleClass().add("background-image-title-bar");
             headerBar.setViewOrder(-1);
             headerBar.setMaxWidth(Region.USE_PREF_SIZE);
             headerBar.setMaxHeight(Region.USE_PREF_SIZE);

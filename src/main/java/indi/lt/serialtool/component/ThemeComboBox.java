@@ -2,6 +2,7 @@ package indi.lt.serialtool.component;
 
 import github.nonoas.jfx.flat.ui.theme.Theme;
 import indi.lt.serialtool.SerialApplication;
+import indi.lt.serialtool.global.ConfigManager;
 import indi.lt.serialtool.global.ThemeManager;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.ListCell;
@@ -18,6 +19,7 @@ import java.util.List;
  */
 public class ThemeComboBox extends ComboBox<Theme> {
 
+    public static final String KEY_THEME_NAME = "theme.name";
     public static final String DEFAULT_THEME_NAME = "PrimerLight";
 
     public ThemeComboBox() {
@@ -81,6 +83,10 @@ public class ThemeComboBox extends ComboBox<Theme> {
 
     public static Theme resolveDefaultTheme() {
         return resolveThemeByName(DEFAULT_THEME_NAME);
+    }
+
+    public static Theme resolveSavedTheme() {
+        return resolveThemeByName(ConfigManager.get(KEY_THEME_NAME, DEFAULT_THEME_NAME));
     }
 
     public static Theme resolveThemeByName(String themeName) {

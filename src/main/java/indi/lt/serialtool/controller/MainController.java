@@ -4,7 +4,9 @@ import github.nonoas.jfx.flat.ui.theme.Theme;
 import indi.lt.serialtool.component.CommandTableView;
 import indi.lt.serialtool.component.FontFamilyComboBox;
 import indi.lt.serialtool.component.ThemeComboBox;
+import indi.lt.serialtool.SerialApplication;
 import indi.lt.serialtool.data.ZipDataProvider;
+import indi.lt.serialtool.global.BackgroundImageManager;
 import indi.lt.serialtool.global.ConfigManager;
 import indi.lt.serialtool.global.FontSettingsManager;
 import indi.lt.serialtool.service.AutoSaveService;
@@ -19,6 +21,7 @@ import indi.lt.serialtool.view.SerialSendPane;
 import indi.lt.serialtool.view.WaveformPane;
 import javafx.application.Platform;
 import javafx.application.HostServices;
+import javafx.animation.PauseTransition;
 import javafx.collections.ObservableList;
 import javafx.event.ActionEvent;
 import javafx.fxml.FXML;
@@ -35,6 +38,7 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.stage.FileChooser;
+import javafx.util.Duration;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.kordamp.ikonli.javafx.FontIcon;
@@ -94,6 +98,7 @@ public class MainController implements Initializable {
     @FXML
     private MenuItem menuOpenFeedback;
     private HostServices hostServices;
+    private BackgroundImageManager backgroundImageManager;
     public Button mbNewTab;
 
     @FXML
@@ -132,6 +137,10 @@ public class MainController implements Initializable {
 
     public void setHostServices(HostServices hostServices) {
         this.hostServices = hostServices;
+    }
+
+    public void setBackgroundImageManager(BackgroundImageManager backgroundImageManager) {
+        this.backgroundImageManager = backgroundImageManager;
     }
 
     @Override
@@ -387,7 +396,7 @@ public class MainController implements Initializable {
         region.setMinHeight(10);
         toolBar.getItems().add(0, logoView);
         toolBar.getItems().add(1, region);
-        currentTheme = ThemeComboBox.resolveDefaultTheme();
+        currentTheme = ThemeComboBox.resolveSavedTheme();
 
         autoSaveCheck.setSelected(AutoSaveService.isAutoSaveEnabled());
         autoSaveCheck.selectedProperty().addListener((obs, oldVal, newVal) -> {
@@ -761,7 +770,7 @@ public class MainController implements Initializable {
     private void showAppearanceSettingsDialog(ActionEvent actionEvent) {
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.setTitle("外观设置");
-        dialog.setHeaderText("设置主题、界面字体和文本框字体");
+        dialog.setHeaderText("设置主题、字体和背景图片");
         dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
 
         ThemeComboBox themeBox = new ThemeComboBox(currentTheme);
@@ -770,6 +779,54 @@ public class MainController implements Initializable {
         Label themeLabel = new Label("主题:");
         Label uiLabel = new Label("界面字体:");
         Label textLabel = new Label("文本框字体:");
+        Label imageLabel = new Label("背景图片:");
+        Label opacityLabel = new Label("图片不透明度:");
+        Label blurLabel = new Label("模糊强度:");
+
+        TextField imagePathField = new TextField(ConfigManager.get(BackgroundImageManager.KEY_IMAGE_PATH, ""));
+        imagePathField.setEditable(false);
+        imagePathField.setPromptText("未设置背景图片");
+        imagePathField.setTooltip(new Tooltip("选择后图片会复制到软件用户目录，之后不依赖原文件"));
+        Button chooseImageButton = new Button("选择");
+        chooseImageButton.setOnAction(event -> {
+            FileChooser chooser = new FileChooser();
+            chooser.setTitle("选择背景图片");
+            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(
+                    "图片文件", "*.png", "*.jpg", "*.jpeg", "*.bmp", "*.gif"
+            ));
+            File previous = new File(imagePathField.getText());
+            if (previous.getParentFile() != null && previous.getParentFile().isDirectory()) {
+                chooser.setInitialDirectory(previous.getParentFile());
+            }
+            File selected = chooser.showOpenDialog(rootPane.getScene().getWindow());
+            if (selected != null) {
+                imagePathField.setText(selected.getAbsolutePath());
+            }
+        });
+        Button clearImageButton = new Button("清除");
+        clearImageButton.setOnAction(event -> imagePathField.clear());
+        HBox imageRow = new HBox(8, imagePathField, chooseImageButton, clearImageButton);
+        HBox.setHgrow(imagePathField, Priority.ALWAYS);
+
+        int savedOpacity = ConfigManager.get(
+                BackgroundImageManager.KEY_OPACITY, Integer.class, BackgroundImageManager.DEFAULT_OPACITY
+        );
+        Slider opacitySlider = new Slider(0, 100, savedOpacity);
+        Label opacityValue = new Label(Math.round(opacitySlider.getValue()) + "%");
+        opacitySlider.valueProperty().addListener((obs, oldValue, newValue) ->
+                opacityValue.setText(Math.round(newValue.doubleValue()) + "%"));
+        HBox opacityRow = new HBox(8, opacitySlider, opacityValue);
+        HBox.setHgrow(opacitySlider, Priority.ALWAYS);
+
+        int savedBlur = ConfigManager.get(
+                BackgroundImageManager.KEY_BLUR_RADIUS, Integer.class, BackgroundImageManager.DEFAULT_BLUR_RADIUS
+        );
+        Slider blurSlider = new Slider(0, 20, savedBlur);
+        Label blurValue = new Label(String.valueOf(Math.round(blurSlider.getValue())));
+        blurSlider.valueProperty().addListener((obs, oldValue, newValue) ->
+                blurValue.setText(String.valueOf(Math.round(newValue.doubleValue()))));
+        HBox blurRow = new HBox(8, blurSlider, blurValue);
+        HBox.setHgrow(blurSlider, Priority.ALWAYS);
 
         GridPane content = new GridPane();
         content.setHgap(12);
@@ -789,6 +846,12 @@ public class MainController implements Initializable {
         content.add(uiFontBox, 1, 1);
         content.add(textLabel, 0, 2);
         content.add(textFontBox, 1, 2);
+        content.add(imageLabel, 0, 3);
+        content.add(imageRow, 1, 3);
+        content.add(opacityLabel, 0, 4);
+        content.add(opacityRow, 1, 4);
+        content.add(blurLabel, 0, 5);
+        content.add(blurRow, 1, 5);
         GridPane.setHgrow(themeBox, Priority.ALWAYS);
         GridPane.setFillWidth(themeBox, true);
         GridPane.setHgrow(uiFontBox, Priority.ALWAYS);
@@ -807,21 +870,62 @@ public class MainController implements Initializable {
                 .subtract(40));
 
         dialog.getDialogPane().setContent(content);
-        dialog.getDialogPane().setMinWidth(420);
+        dialog.getDialogPane().setMinWidth(620);
         FontSettingsManager.configureDialog(dialog);
 
-        dialog.showAndWait().ifPresent(buttonType -> {
-            if (buttonType != ButtonType.OK) {
-                return;
+        themeBox.valueProperty().addListener((obs, oldTheme, selectedTheme) -> {
+            if (selectedTheme != null) {
+                SerialApplication.setUserAgentStylesheet(selectedTheme.getUserAgentStylesheet());
             }
+        });
+        uiFontBox.valueProperty().addListener((obs, oldFont, newFont) ->
+                FontSettingsManager.applyToOpenWindows(uiFontBox.getValue(), textFontBox.getValue()));
+        textFontBox.valueProperty().addListener((obs, oldFont, newFont) ->
+                FontSettingsManager.applyToOpenWindows(uiFontBox.getValue(), textFontBox.getValue()));
+
+        PauseTransition backgroundPreview = new PauseTransition(Duration.millis(160));
+        backgroundPreview.setOnFinished(event -> {
+            if (backgroundImageManager != null) {
+                backgroundImageManager.preview(
+                        imagePathField.getText(),
+                        (int) Math.round(opacitySlider.getValue()),
+                        (int) Math.round(blurSlider.getValue()),
+                        UIUtil::showToast
+                );
+            }
+        });
+        imagePathField.textProperty().addListener((obs, oldPath, newPath) -> backgroundPreview.playFromStart());
+        opacitySlider.valueProperty().addListener((obs, oldOpacity, newOpacity) -> backgroundPreview.playFromStart());
+        blurSlider.valueProperty().addListener((obs, oldBlur, newBlur) -> backgroundPreview.playFromStart());
+
+        Optional<ButtonType> result = dialog.showAndWait();
+        backgroundPreview.stop();
+        if (result.isPresent() && result.get() == ButtonType.OK) {
             Theme appliedTheme = themeBox.applySelectedTheme();
             if (appliedTheme != null) {
                 currentTheme = appliedTheme;
+                ConfigManager.put(ThemeComboBox.KEY_THEME_NAME, appliedTheme.getName());
             }
             FontSettingsManager.saveFontFamilies(uiFontBox.getValue(), textFontBox.getValue());
             FontSettingsManager.applyToOpenWindows();
+            if (backgroundImageManager != null) {
+                backgroundImageManager.saveAndApply(
+                        imagePathField.getText(),
+                        (int) Math.round(opacitySlider.getValue()),
+                        (int) Math.round(blurSlider.getValue()),
+                        UIUtil::showToast
+                );
+            }
             UIUtil.showToast("外观设置已保存");
-        });
+        } else {
+            if (currentTheme != null) {
+                SerialApplication.setUserAgentStylesheet(currentTheme.getUserAgentStylesheet());
+            }
+            FontSettingsManager.applyToOpenWindows();
+            if (backgroundImageManager != null) {
+                backgroundImageManager.restoreSaved();
+            }
+        }
     }
 
     public String getDividePosition() {
